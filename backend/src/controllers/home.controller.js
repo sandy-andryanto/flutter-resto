@@ -15,17 +15,13 @@ const Menu = require('../models/menu.model')
 
 async function summary(req, res) {
 
-    let getTotal = await Order.aggregate([
-        { $match: { status: 1 } },  
-        { $group: { _id: null, totalSum: { $sum: "$total_paid" } } } 
-    ]);
+    let total_sales = (await Order.sum('total_paid', { where: { status: 1 } })) || 0
 
-    let total_orders = await Order.countDocuments({ status : 1 })
-    let total_dine_in = await Order.countDocuments({ status : 1, order_type: "Dine In" })
-    let total_take_away = await Order.countDocuments({ status : 1, order_type: "Take Away" })
-    let tables = await Table.find({})
-    let products = await Menu.find().sort({ rating: -1 });
-    let total_sales = getTotal[0]?.totalSum || 0
+    let total_orders = await Order.count({ where: { status : 1 } })
+    let total_dine_in = await Order.count({ where: { status : 1, order_type: "Dine In" } })
+    let total_take_away = await Order.count({ where: { status : 1, order_type: "Take Away" } })
+    let tables = await Table.findAll({ order: [['id', 'ASC']] })
+    let products = await Menu.findAll({ order: [['rating', 'DESC'], ['id', 'ASC']] });
 
     let payload = {
         total_sales: total_sales,
@@ -41,7 +37,7 @@ async function summary(req, res) {
 }
 
 async function table(req, res) {
-    let payload = await Table.find({})
+    let payload = await Table.findAll({ order: [['id', 'ASC']] })
     res.status(200).send(payload);
     return;
 }
