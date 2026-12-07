@@ -7,12 +7,10 @@
 /// please view the LICENSE.md file distributed with this source code.
 ///
 ///
-import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
-import 'package:frontend/pages/main_app_page.dart';
-import 'package:http/http.dart' as http;
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:frontend/utils/api.dart';
+import 'package:frontend/utils/nav.dart';
+import 'package:frontend/widgets/net_image.dart';
 import 'package:shimmer/shimmer.dart';
 
 class HistoryDetailPage extends StatelessWidget {
@@ -22,7 +20,7 @@ class HistoryDetailPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(home: MyHistoryDetailPage(historyId: historyId));
+    return MyHistoryDetailPage(historyId: historyId);
   }
 }
 
@@ -42,10 +40,7 @@ class _MyHistoryDetailPageState extends State<MyHistoryDetailPage> {
   Map<String, dynamic> order = {};
 
   void goToHistory() {
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (context) => MainAppPage(tabIndex: 1)),
-    );
+    Navigator.of(context).pop();
   }
 
   Widget _buildCardShimmer() {
@@ -100,13 +95,9 @@ class _MyHistoryDetailPageState extends State<MyHistoryDetailPage> {
   }
 
   Widget _buildCard(Map<String, dynamic> menu) {
-    final priceText = double.parse(
-      menu['price']['\$numberDecimal'].toString(),
-    ).toStringAsFixed(2);
+    final priceText = toDouble(menu['price']).toStringAsFixed(2);
     final qtyText = menu['qty'].toString();
-    final totalText = double.parse(
-      menu['total']['\$numberDecimal'].toString(),
-    ).toStringAsFixed(2);
+    final totalText = toDouble(menu['total']).toStringAsFixed(2);
     return Card(
       color: const Color(0xffF8F8FF),
       margin: EdgeInsets.only(bottom: 12),
@@ -126,7 +117,7 @@ class _MyHistoryDetailPageState extends State<MyHistoryDetailPage> {
                   border: Border.all(color: const Color(0xfff8f9fa), width: 1),
                 ),
                 clipBehavior: Clip.antiAlias,
-                child: Image.network(menu['menu_image'], fit: BoxFit.cover),
+                child: NetImage(menu['menu_image']),
               ),
             ),
             SizedBox(width: 12),
@@ -174,34 +165,26 @@ class _MyHistoryDetailPageState extends State<MyHistoryDetailPage> {
     loadData();
   }
 
-  void loadData() async {
+  Future<void> loadData() async {
+    setState(() {
+      loading = true;
+    });
     try {
-      setState(() {
-        loading = true;
-      });
-      final appBackendUrl = dotenv.env['APP_BACKEND_URL'] ?? '';
-      final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('token');
-      final response = await http.get(
-        Uri.parse('$appBackendUrl/api/history/detail/${widget.historyId}'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
+      final body = await Api.get(
+        '/api/history/detail/${Uri.encodeComponent(widget.historyId)}',
       );
-      Future.delayed(Duration(seconds: 1), () {
-        final body = jsonDecode(response.body);
-        final itemsCast = body["cart"].cast<Map<String, dynamic>>();
-        final orderCast = body["order"].cast<String, dynamic>();
-        setState(() {
-          loading = false;
-          items = itemsCast;
-          order = orderCast;
-        });
+      if (!mounted) return;
+      setState(() {
+        loading = false;
+        items = toMapList(body['cart']);
+        order = Map<String, dynamic>.from(body['order'] as Map);
       });
     } catch (e) {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.clear();
+      if (!mounted) return;
+      setState(() {
+        loading = false;
+      });
+      handleApiError(context, e);
     }
   }
 
@@ -210,10 +193,11 @@ class _MyHistoryDetailPageState extends State<MyHistoryDetailPage> {
     final totalPaidText =
         loading
             ? '0'
-            : double.parse(order['total_paid'].toString()).toStringAsFixed(2);
+            : money(order['total_paid']);
     return Scaffold(
       backgroundColor: const Color(0xfff8f9fa),
-      body: SingleChildScrollView(
+      body: SafeArea(
+        child: SingleChildScrollView(
         padding: const EdgeInsets.all(16.0),
         child: Column(
           children: [
@@ -267,6 +251,7 @@ class _MyHistoryDetailPageState extends State<MyHistoryDetailPage> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

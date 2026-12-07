@@ -6,17 +6,15 @@
 /// For full copyright and license information,
 /// please view the LICENSE.md file distributed with this source code.
 ///
+import 'dart:math';
+
 import 'package:flutter/material.dart';
-import 'package:frontend/pages/main_app_page.dart';
-import 'package:frontend/pages/login_page.dart';
+import 'package:frontend/utils/api.dart';
+import 'package:frontend/utils/nav.dart';
+import 'package:frontend/widgets/net_image.dart';
 import 'package:frontend/widgets/rating_widget.dart';
 import 'package:shimmer/shimmer.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:frontend/widgets/alert.dart';
-import 'package:http/http.dart' as http;
-import 'dart:convert';
-import 'dart:math';
 import 'package:intl/intl.dart';
 
 class OrderPage extends StatelessWidget {
@@ -24,7 +22,7 @@ class OrderPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(home: MyOrderPage());
+    return const MyOrderPage();
   }
 }
 
@@ -60,207 +58,141 @@ class _MyOrderPageState extends State<MyOrderPage> {
     return min + random.nextInt(max - min + 1);
   }
 
-  void goToMainApp() {
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (context) => MainAppPage(tabIndex: 0)),
-    );
+  // ---- cart helpers -------------------------------------------------------
+  // Menu names are unique in the database and are what the API matches on.
+  bool _sameItem(Map<String, dynamic> a, Map<String, dynamic> b) =>
+      a['name'] == b['name'];
+
+  void _recalculate() {
+    final sum = orders.fold<double>(0, (acc, o) => acc + toDouble(o['total']));
+    setState(() {
+      totalPaid = sum;
+      _totalPaidController.text = sum.toStringAsFixed(2);
+    });
   }
 
-  void onSubmit() async {
-    try {
-      if (_formKey.currentState!.validate()) {
-        setState(() {
-          _loadingSubmit = true;
-          _successMessage = "";
-          _errorMessage = "";
-        });
-        final appBackendUrl = dotenv.env['APP_BACKEND_URL'] ?? '';
-        final prefs = await SharedPreferences.getInstance();
-        final token = prefs.getString('token');
-        final formBody = {
-          'checkout': _selectedOrderType == 'Take Away',
-          'order_number': _orderNumberController.text,
-          'customer_name': _customerNameController.text,
-          'order_type': _selectedOrderType,
-          'status': _selectedOrderType == 'Take Away' ? 1 : 0,
-          'cart': orders,
-          'table_number': _selectedTable,
-          'total_paid': double.parse(_totalPaidController.text.toString()),
-        };
-
-        final response = await http.post(
-          Uri.parse('$appBackendUrl/api/order/save'),
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer $token',
-          },
-          body: jsonEncode(formBody),
-        );
-
-        if (response.statusCode == 200) {
-          Future.delayed(Duration(seconds: 1), () async {
-            final body = jsonDecode(response.body);
-            final message = body['message'].toString();
-            setState(() {
-              _loadingSubmit = false;
-              _successMessage = message;
-            });
-            await Future.delayed(Duration(seconds: 2));
-            goToMainApp();
-          });
-        } else {
-          Future.delayed(Duration(seconds: 2), () {
-            final body = jsonDecode(response.body);
-            final errorMessage = body['error'].toString();
-            setState(() {
-              _loadingSubmit = false;
-              _errorMessage = errorMessage;
-            });
-          });
-        }
-      }
-    } catch (e) {
-      Future.delayed(Duration(seconds: 2), () {
-        setState(() {
-          _loadingSubmit = false;
-          _errorMessage = e.toString();
-        });
-      });
-      throw Exception(e);
-    }
+  void _setQty(Map<String, dynamic> line, int qty) {
+    line['qty'] = qty;
+    line['total'] = qty * toDouble(line['price']);
+    _recalculate();
   }
 
-  void loadData() async {
-    try {
-      setState(() {
-        loading = true;
-      });
-      final appBackendUrl = dotenv.env['APP_BACKEND_URL'] ?? '';
-      final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('token');
-      final response = await http.get(
-        Uri.parse('$appBackendUrl/api/menu/list'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-      );
-      final indexes = randomIntFromInterval(1, 1000);
-      final orderNumberGenerate = indexes.toString().padLeft(5, '0');
-      final dateIndex = DateFormat('yyyyMMdd').format(DateTime.now());
-      final orderNumber = "$dateIndex$orderNumberGenerate";
-      final customerName = "Customer $dateIndex";
-      Future.delayed(Duration(seconds: 1), () {
-        final body = jsonDecode(response.body);
-        final itemsCast = body.cast<Map<String, dynamic>>();
-        setState(() {
-          loading = false;
-          items = itemsCast;
-          originals = itemsCast;
-          maxRating = int.parse(itemsCast[0]['rating'].toString());
-          _customerNameController.text = customerName;
-          _orderNumberController.text = orderNumber;
-          _totalPaidController.text = "0.0";
-        });
-      });
-    } catch (e) {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.clear();
-      gotToLogin();
+  // Tapping a menu card adds it to the cart (or +1 when it is already there).
+  void _addToCart(Map<String, dynamic> menu) {
+    final existing = orders.where((o) => _sameItem(o, menu)).toList();
+    if (existing.isNotEmpty) {
+      _setQty(existing.first, toInt(existing.first['qty']) + 1);
+      return;
     }
-  }
-
-  void loadTable() async {
-    try {
-      final appBackendUrl = dotenv.env['APP_BACKEND_URL'] ?? '';
-      final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('token');
-      final response = await http.get(
-        Uri.parse('$appBackendUrl/api/home/table'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-      );
-      Future.delayed(Duration(seconds: 1), () {
-        final body = jsonDecode(response.body);
-        final tableCast = body.cast<Map<String, dynamic>>();
-        setState(() {
-          tables = tableCast;
-        });
-      });
-    } catch (e) {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.clear();
-      gotToLogin();
-    }
+    final line = Map<String, dynamic>.from(menu);
+    line['qty'] = 1;
+    line['total'] = toDouble(menu['price']);
+    orders = [...orders, line];
+    _recalculate();
   }
 
   void handleAdd(Map<String, dynamic> menu) {
-    double sum = 0;
-    for (var order in orders) {
-      if (order['_id'] == menu['_id']) {
-        final int qty = int.parse(menu["qty"].toString()) + 1;
-        final double price = double.parse(
-          menu['price']['\$numberDecimal'].toString(),
-        );
-        final double total = qty * price;
-        order["qty"] = qty;
-        order["total"] = total;
-      }
-      sum = sum + double.parse(order["total"].toString());
-    }
-    setState(() {
-      orders = orders;
-      totalPaid = sum;
-      _totalPaidController.text = totalPaid.toStringAsFixed(2);
-    });
+    _setQty(menu, toInt(menu['qty']) + 1);
   }
 
   void handleLess(Map<String, dynamic> menu) {
-    if (int.parse(menu["qty"].toString()) > 1) {
-      double sum = 0;
-      for (var order in orders) {
-        if (order['_id'] == menu['_id']) {
-          final int qty = int.parse(menu["qty"].toString()) - 1;
-          final double price = double.parse(
-            menu['price']['\$numberDecimal'].toString(),
-          );
-          final double total = qty * price;
-          order["qty"] = qty;
-          order["total"] = total;
-        }
-        sum = sum + double.parse(order["total"].toString());
-      }
-      setState(() {
-        orders = orders;
-        totalPaid = sum;
-        _totalPaidController.text = totalPaid.toStringAsFixed(2);
-      });
-    }
+    final qty = toInt(menu['qty']);
+    if (qty > 1) _setQty(menu, qty - 1);
   }
 
   void handleRemove(Map<String, dynamic> menu) {
-    orders.removeWhere((order) => order['_id'] == menu['_id']);
-    double sum = 0;
-    for (var order in orders) {
-      if (order['_id'] == menu['_id']) {
-        final int qty = int.parse(menu["qty"].toString());
-        final double price = double.parse(
-          menu['price']['\$numberDecimal'].toString(),
-        );
-        final double total = qty * price;
-        order["qty"] = qty;
-        order["total"] = total;
-      }
-      sum = sum + double.parse(order["total"].toString());
-    }
+    orders.removeWhere((o) => _sameItem(o, menu));
+    _recalculate();
+  }
+
+  // Only what the API needs; the rest of the menu row is not part of a cart line.
+  List<Map<String, dynamic>> _cartPayload() {
+    return orders
+        .map<Map<String, dynamic>>(
+          (o) => {
+            'name': o['name'],
+            'qty': toInt(o['qty']),
+            'price': toDouble(o['price']),
+            'total': toDouble(o['total']),
+          },
+        )
+        .toList();
+  }
+
+  void goToMainApp() {
+    goToMain(context);
+  }
+
+  String _newOrderNumber() {
+    // second precision + random suffix; a collision would overwrite another order
+    final stamp = DateFormat('yyyyMMddHHmmss').format(DateTime.now());
+    return '$stamp${Random().nextInt(900) + 100}';
+  }
+
+  Future<void> onSubmit() async {
+    if (!_formKey.currentState!.validate()) return;
     setState(() {
-      orders = orders;
-      totalPaid = sum;
-      _totalPaidController.text = totalPaid.toStringAsFixed(2);
+      _loadingSubmit = true;
+      _successMessage = "";
+      _errorMessage = "";
     });
+    try {
+      final body = await Api.post('/api/order/save', {
+        'checkout': _selectedOrderType == 'Take Away',
+        'order_number': _orderNumberController.text,
+        'customer_name': _customerNameController.text.trim(),
+        'order_type': _selectedOrderType,
+        'status': _selectedOrderType == 'Take Away' ? 1 : 0,
+        'cart': _cartPayload(),
+        'table_number': _selectedOrderType == 'Dine In' ? _selectedTable : null,
+        'total_paid': toDouble(_totalPaidController.text),
+      });
+      if (!mounted) return;
+      setState(() {
+        _loadingSubmit = false;
+        _successMessage = body['message'].toString();
+      });
+      await Future.delayed(const Duration(seconds: 1));
+      if (!mounted) return;
+      goToMainApp();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadingSubmit = false;
+        _errorMessage = e is ApiException ? e.message : e.toString();
+      });
+      if (e is ApiException && e.unauthorized) goToLogin(context);
+    }
+  }
+
+  // one call returns the active menu and the tables that are still free
+  Future<void> loadData() async {
+    if (!mounted) return;
+    setState(() {
+      loading = true;
+    });
+    try {
+      final body = await Api.get('/api/order/items');
+      if (!mounted) return;
+      final menus = toMapList(body['menus']);
+      setState(() {
+        loading = false;
+        tables = toMapList(body['tables']);
+        items = menus;
+        originals = menus;
+        maxRating = menus.isEmpty ? 0 : toInt(menus[0]['rating']);
+        _customerNameController.text =
+            "Customer ${DateFormat('yyyyMMdd').format(DateTime.now())}";
+        _orderNumberController.text = _newOrderNumber();
+        _totalPaidController.text = "0.00";
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        loading = false;
+      });
+      handleApiError(context, e);
+    }
   }
 
   Widget _buildCardShimmer() {
@@ -321,63 +253,7 @@ class _MyOrderPageState extends State<MyOrderPage> {
       elevation: 3,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
       child: InkWell(
-        onTap: () {
-          if (orders.isEmpty) {
-            List<Map<String, dynamic>> newOrder = [];
-            menu['qty'] = 1;
-            menu['total'] = double.parse(
-              menu['price']['\$numberDecimal'].toString(),
-            );
-            newOrder.add(menu);
-            setState(() {
-              orders = newOrder;
-              totalPaid = double.parse(
-                menu['price']['\$numberDecimal'].toString(),
-              );
-              _totalPaidController.text = totalPaid.toStringAsFixed(2);
-            });
-          } else {
-            List<Map<String, dynamic>> filter =
-                orders.where((item) {
-                  return item['_id'] == menu['_id'];
-                }).toList();
-
-            if (filter.isEmpty) {
-              List<Map<String, dynamic>> newOrder = [];
-              menu['qty'] = 1;
-              menu['total'] = double.parse(
-                menu['price']['\$numberDecimal'].toString(),
-              );
-              newOrder.add(menu);
-              setState(() {
-                orders = [...orders, ...newOrder];
-                totalPaid =
-                    totalPaid +
-                    double.parse(menu['price']['\$numberDecimal'].toString());
-                _totalPaidController.text = totalPaid.toStringAsFixed(2);
-              });
-            } else {
-              double sum = 0;
-              for (var order in orders) {
-                if (order['_id'] == menu['_id']) {
-                  final int qty = int.parse(menu["qty"].toString());
-                  final double price = double.parse(
-                    menu['price']['\$numberDecimal'].toString(),
-                  );
-                  final double total = qty * price;
-                  sum = sum + total;
-                  menu["qty"] = qty;
-                  menu["total"] = total;
-                }
-              }
-              setState(() {
-                orders = orders;
-                totalPaid = sum;
-                _totalPaidController.text = totalPaid.toStringAsFixed(2);
-              });
-            }
-          }
-        },
+        onTap: () => _addToCart(menu),
         child: Padding(
           padding: const EdgeInsets.all(16.0),
           child: Row(
@@ -395,7 +271,7 @@ class _MyOrderPageState extends State<MyOrderPage> {
                     ),
                   ),
                   clipBehavior: Clip.antiAlias,
-                  child: Image.network(menu['image'], fit: BoxFit.cover),
+                  child: NetImage(menu['image']),
                 ),
               ),
               SizedBox(width: 12),
@@ -422,14 +298,14 @@ class _MyOrderPageState extends State<MyOrderPage> {
                       ),
                     ),
                     Text(
-                      "\$" + menu['price']['\$numberDecimal'].toString(),
+                      '\$' + money(menu['price']),
                       textAlign: TextAlign.end,
                       style: TextStyle(
                         color: Colors.green,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
-                    MyRatingWidget(
+                    RatingWidget(
                       maxRating: maxRating,
                       rating: int.parse(menu['rating'].toString()),
                     ),
@@ -445,9 +321,7 @@ class _MyOrderPageState extends State<MyOrderPage> {
 
   Widget _buildCardOrder(Map<String, dynamic> menu) {
     final totalText = double.parse(menu['total'].toString()).toStringAsFixed(2);
-    final priceText = double.parse(
-      menu['price']['\$numberDecimal'].toString(),
-    ).toStringAsFixed(2);
+    final priceText = toDouble(menu['price']).toStringAsFixed(2);
     return Card(
       color: const Color(0xffF8F8FF),
       margin: EdgeInsets.only(bottom: 12),
@@ -467,7 +341,7 @@ class _MyOrderPageState extends State<MyOrderPage> {
                   border: Border.all(color: const Color(0xfff8f9fa), width: 1),
                 ),
                 clipBehavior: Clip.antiAlias,
-                child: Image.network(menu['image'], fit: BoxFit.cover),
+                child: NetImage(menu['image']),
               ),
             ),
             SizedBox(width: 12),
@@ -509,7 +383,7 @@ class _MyOrderPageState extends State<MyOrderPage> {
                       fontWeight: FontWeight.bold,
                     ),
                   ),
-                  MyRatingWidget(
+                  RatingWidget(
                     maxRating: maxRating,
                     rating: int.parse(menu['rating'].toString()),
                   ),
@@ -607,7 +481,7 @@ class _MyOrderPageState extends State<MyOrderPage> {
 
   Widget tabProduct() {
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(16.0),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
       child: Column(
         children: [
           Container(
@@ -715,7 +589,7 @@ class _MyOrderPageState extends State<MyOrderPage> {
     return Scaffold(
       backgroundColor: const Color(0xfff8f9fa),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16.0),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
         child: Column(
           children: [
             Container(
@@ -746,7 +620,7 @@ class _MyOrderPageState extends State<MyOrderPage> {
       return Scaffold(
         backgroundColor: const Color(0xfff8f9fa),
         body: SingleChildScrollView(
-          padding: const EdgeInsets.all(16.0),
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -768,7 +642,7 @@ class _MyOrderPageState extends State<MyOrderPage> {
       return Scaffold(
         backgroundColor: const Color(0xfff8f9fa),
         body: SingleChildScrollView(
-          padding: const EdgeInsets.all(0),
+          padding: const EdgeInsets.only(bottom: 100),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -836,8 +710,11 @@ class _MyOrderPageState extends State<MyOrderPage> {
                           if (value == null || value.isEmpty) {
                             return 'Customer Name is required';
                           }
-                          if (value.length < 3) {
-                            return 'Customer Name must be at least 3 characters';
+                          if (value.trim().length < 6) {
+                            return 'Customer Name must be at least 6 characters';
+                          }
+                          if (value.trim().length > 50) {
+                            return 'Customer Name must be at most 50 characters';
                           }
                           return null;
                         },
@@ -869,7 +746,7 @@ class _MyOrderPageState extends State<MyOrderPage> {
                                 setState(() => _selectedOrderType = value),
                         validator: (value) {
                           if (value == null || value.isEmpty) {
-                            return 'Order Typ is required';
+                            return 'Order Type is required';
                           }
                           return null;
                         },
@@ -886,7 +763,13 @@ class _MyOrderPageState extends State<MyOrderPage> {
                             prefixIcon: Icon(Icons.restaurant),
                             border: OutlineInputBorder(),
                           ),
-                          value: _selectedTable,
+                          value: tables.any((t) => t['name'] == _selectedTable) ? _selectedTable : null,
+                          validator: (value) {
+                            if (value == null || value.toString().isEmpty) {
+                              return 'Table Number is required';
+                            }
+                            return null;
+                          },
                           onChanged: (value) {
                             setState(() {
                               _selectedTable = value;
@@ -1049,14 +932,7 @@ class _MyOrderPageState extends State<MyOrderPage> {
           FloatingActionButton(
             heroTag: 'fab4',
             onPressed:
-                () => {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => MainAppPage(tabIndex: 0),
-                    ),
-                  ),
-                },
+                () => goToMainApp(),
             backgroundColor: Colors.deepOrange,
             foregroundColor: Colors.white,
             shape: RoundedRectangleBorder(
@@ -1066,13 +942,6 @@ class _MyOrderPageState extends State<MyOrderPage> {
           ),
         ],
       ),
-    );
-  }
-
-  void gotToLogin() {
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (context) => LoginPage()),
     );
   }
 
@@ -1110,7 +979,6 @@ class _MyOrderPageState extends State<MyOrderPage> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       loadData();
-      loadTable();
     });
   }
 }

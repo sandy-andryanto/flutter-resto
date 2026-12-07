@@ -8,6 +8,7 @@
 ///
 import 'package:flutter/material.dart';
 
+/// Row of 10 stars; the filled share is rating / maxRating.
 class RatingWidget extends StatelessWidget {
   final int maxRating;
   final int rating;
@@ -18,53 +19,21 @@ class RatingWidget extends StatelessWidget {
     required this.rating,
   });
 
+  static const int _maxStar = 10;
+
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      home: MyRatingWidget(maxRating: maxRating, rating: rating),
+    // maxRating is 0 when there are no sales yet; 0/0 is NaN and NaN.round() throws.
+    final ratio = maxRating <= 0 ? 0.0 : (rating / maxRating).clamp(0.0, 1.0);
+    final filled = (ratio * _maxStar).round().clamp(0, _maxStar);
+    return Row(
+      children: List.generate(_maxStar, (index) {
+        return Icon(
+          Icons.star,
+          size: 12,
+          color: index < filled ? Colors.amberAccent : Colors.grey,
+        );
+      }),
     );
-  }
-}
-
-class MyRatingWidget extends StatefulWidget {
-  final int maxRating;
-  final int rating;
-
-  const MyRatingWidget({
-    Key? key,
-    required this.maxRating,
-    required this.rating,
-  }) : super(key: key);
-
-  @override
-  _MyRatingWidgetState createState() => _MyRatingWidgetState();
-}
-
-class _MyRatingWidgetState extends State<MyRatingWidget> {
-  int maxStar = 10;
-  int _currentRound = 0;
-  int _less = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    final maxRating = widget.maxRating;
-    final rating = widget.rating;
-    final current = (((rating / maxRating) * 100) / maxStar);
-    final currentRound = current.round();
-    final less = maxStar - currentRound;
-    _currentRound = currentRound;
-    _less = less;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final ratingRender = List.generate(_currentRound, (index) {
-      return Icon(Icons.star, size: 12, color: Colors.amberAccent);
-    });
-    final ratingRenderLess = List.generate(_less, (index) {
-      return Icon(Icons.star, size: 12, color: Colors.grey);
-    });
-    return Row(children: [...ratingRender, ...ratingRenderLess]);
   }
 }

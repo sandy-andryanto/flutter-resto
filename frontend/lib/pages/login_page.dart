@@ -7,22 +7,19 @@
 /// please view the LICENSE.md file distributed with this source code.
 ///
 import 'package:flutter/material.dart';
+import 'package:frontend/utils/api.dart';
+import 'package:frontend/utils/nav.dart';
 import 'package:frontend/pages/forgot_password_page.dart';
-import 'package:frontend/pages/main_app_page.dart';
 import 'package:frontend/widgets/alert.dart';
 import 'package:shimmer/shimmer.dart';
 import 'package:toast/toast.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
-import 'package:http/http.dart' as http;
-import 'package:shared_preferences/shared_preferences.dart';
-import 'dart:convert';
 
 class LoginPage extends StatelessWidget {
   const LoginPage({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(home: MyLoginPage());
+    return const MyLoginPage();
   }
 }
 
@@ -41,59 +38,38 @@ class _MyLoginPageState extends State<MyLoginPage> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
 
-  void gotToMainPage() {
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (context) => const MainAppPage(tabIndex: 0)),
-    );
+  Future<void> onSubmit() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() {
+      _loading = true;
+      _errorMessage = "";
+    });
+    try {
+      final body = await Api.post('/api/auth/login', {
+        'email': _emailController.text.trim(),
+        'password': _passwordController.text,
+      }, auth: false);
+      final token = body is Map ? body['token']?.toString() : null;
+      if (token == null || token.isEmpty) {
+        throw const ApiException('Login failed: the server did not return a token.');
+      }
+      await Api.saveToken(token);
+      if (!mounted) return;
+      goToMain(context);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _errorMessage = e is ApiException ? e.message : e.toString();
+      });
+    }
   }
 
-  void onSubmit() async {
-    try {
-      final email = _emailController.text;
-      final password = _passwordController.text;
-      if (_formKey.currentState!.validate()) {
-        setState(() {
-          _loading = true;
-          _errorMessage = "";
-        });
-        final appBackendUrl = dotenv.env['APP_BACKEND_URL'] ?? '';
-        final response = await http.post(
-          Uri.parse('$appBackendUrl/api/auth/login'),
-          headers: {'Content-Type': 'application/json'},
-          body: jsonEncode({'email': email, 'password': password}),
-        );
-        if (response.statusCode == 200) {
-          Future.delayed(Duration(seconds: 2), () async {
-            final body = jsonDecode(response.body);
-            final token = body['token'].toString();
-            final prefs = await SharedPreferences.getInstance();
-            await prefs.setString('token', token);
-            setState(() {
-              _loading = false;
-            });
-            gotToMainPage();
-          });
-        } else {
-          Future.delayed(Duration(seconds: 2), () {
-            final body = jsonDecode(response.body);
-            final errorMessage = body['error'].toString();
-            setState(() {
-              _loading = false;
-              _errorMessage = errorMessage;
-            });
-          });
-        }
-      }
-    } catch (e) {
-      Future.delayed(Duration(seconds: 2), () {
-        setState(() {
-          _loading = false;
-          _errorMessage = e.toString();
-        });
-      });
-      throw Exception(e);
-    }
+  @override
+  void dispose() {
+    _emailController.dispose();
+    _passwordController.dispose();
+    super.dispose();
   }
 
   @override
@@ -106,7 +82,8 @@ class _MyLoginPageState extends State<MyLoginPage> {
     ToastContext().init(context);
     return Scaffold(
       backgroundColor: const Color(0xfff8f9fa),
-      body: Container(
+      body: SingleChildScrollView(
+        child: Container(
         margin: EdgeInsets.only(top: 150),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -288,6 +265,7 @@ class _MyLoginPageState extends State<MyLoginPage> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

@@ -7,14 +7,11 @@
 /// please view the LICENSE.md file distributed with this source code.
 ///
 import 'package:flutter/material.dart';
+import 'package:frontend/utils/api.dart';
+import 'package:frontend/utils/nav.dart';
 import 'package:frontend/pages/change_password_page.dart';
-import 'package:frontend/pages/login_page.dart';
 import 'package:shimmer/shimmer.dart';
 import 'package:frontend/widgets/alert.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
-import 'package:http/http.dart' as http;
-import 'dart:convert';
 
 class MyProfilePage extends StatefulWidget {
   const MyProfilePage({super.key});
@@ -36,93 +33,59 @@ class MyProfilePageState extends State<MyProfilePage> {
   final TextEditingController _phoneController = TextEditingController();
   final TextEditingController _addressController = TextEditingController();
 
-  void loadData() async {
+  Future<void> loadData() async {
+    if (!mounted) return;
+    setState(() {
+      _loadingUser = true;
+    });
     try {
+      final body = await Api.get('/api/profile/detail');
+      if (!mounted) return;
+      _emailController.text = body['email'].toString();
+      _nameController.text = body['name'].toString();
+      _addressController.text = body['address'].toString();
+      _phoneController.text = body['phone'].toString();
       setState(() {
-        _loadingUser = true;
-      });
-      final appBackendUrl = dotenv.env['APP_BACKEND_URL'] ?? '';
-      final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('token');
-      final response = await http.get(
-        Uri.parse('$appBackendUrl/api/profile/detail'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-      );
-      Future.delayed(Duration(seconds: 1), () {
-        final body = jsonDecode(response.body);
-        _emailController.text = body['email'].toString();
-        _nameController.text = body['name'].toString();
-        _addressController.text = body['address'].toString();
-        _phoneController.text = body['phone'].toString();
-        setState(() {
-          _loadingUser = false;
-          _selectedGender = body['gender'].toString();
-        });
+        _loadingUser = false;
+        final gender = body['gender'].toString().toLowerCase();
+        _selectedGender = (gender == 'male' || gender == 'female') ? gender : null;
       });
     } catch (e) {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.clear();
-      gotToLogin();
+      if (!mounted) return;
+      setState(() {
+        _loadingUser = false;
+      });
+      handleApiError(context, e);
     }
   }
 
-  void onSubmit() async {
+  Future<void> onSubmit() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() {
+      _loadingSubmit = true;
+      _successMessage = "";
+      _errorMessage = "";
+    });
     try {
-      if (_formKey.currentState!.validate()) {
-        setState(() {
-          _loadingSubmit = true;
-          _successMessage = "";
-          _errorMessage = "";
-        });
-        final appBackendUrl = dotenv.env['APP_BACKEND_URL'] ?? '';
-        final prefs = await SharedPreferences.getInstance();
-        final token = prefs.getString('token');
-        final response = await http.post(
-          Uri.parse('$appBackendUrl/api/profile/update'),
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer $token',
-          },
-          body: jsonEncode({
-            'email': _emailController.text,
-            'name': _nameController.text,
-            'gender': _selectedGender,
-            'phone': _phoneController.text,
-            'address': _addressController.text,
-          }),
-        );
-        if (response.statusCode == 200) {
-          Future.delayed(Duration(seconds: 1), () async {
-            final body = jsonDecode(response.body);
-            final message = body['message'].toString();
-            setState(() {
-              _loadingSubmit = false;
-              _successMessage = message;
-            });
-            loadData();
-          });
-        } else {
-          Future.delayed(Duration(seconds: 2), () {
-            final body = jsonDecode(response.body);
-            final errorMessage = body['error'].toString();
-            setState(() {
-              _loadingSubmit = false;
-              _errorMessage = errorMessage;
-            });
-          });
-        }
-      }
-    } catch (e) {
-      Future.delayed(Duration(seconds: 2), () {
-        setState(() {
-          _loadingSubmit = false;
-          _errorMessage = e.toString();
-        });
+      final body = await Api.post('/api/profile/update', {
+        'email': _emailController.text.trim(),
+        'name': _nameController.text.trim(),
+        'gender': _selectedGender,
+        'phone': _phoneController.text.trim(),
+        'address': _addressController.text.trim(),
       });
-      throw Exception(e);
+      if (!mounted) return;
+      setState(() {
+        _loadingSubmit = false;
+        _successMessage = body['message'].toString();
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadingSubmit = false;
+        _errorMessage = e is ApiException ? e.message : e.toString();
+      });
+      if (e is ApiException && e.unauthorized) goToLogin(context);
     }
   }
 
@@ -132,12 +95,10 @@ class MyProfilePageState extends State<MyProfilePage> {
         content: Text('Do you want to confirm this action?'),
         action: SnackBarAction(
           label: 'Yes',
-          onPressed: () {
-            Future.delayed(Duration(seconds: 1), () async {
-              final prefs = await SharedPreferences.getInstance();
-              await prefs.clear();
-              gotToLogin();
-            });
+          onPressed: () async {
+            await Api.clearSession();
+            if (!mounted) return;
+            goToLogin(context);
           },
         ),
         duration: Duration(seconds: 4),
@@ -149,13 +110,6 @@ class MyProfilePageState extends State<MyProfilePage> {
     Navigator.push(
       context,
       MaterialPageRoute(builder: (context) => MyChangePasswordPage()),
-    );
-  }
-
-  void gotToLogin() {
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (context) => LoginPage()),
     );
   }
 
@@ -198,7 +152,8 @@ class MyProfilePageState extends State<MyProfilePage> {
     } else {
       return Scaffold(
         backgroundColor: const Color(0xfff8f9fa),
-        body: Container(
+        body: SingleChildScrollView(
+          child: Container(
           margin: EdgeInsets.only(top: 50),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -468,6 +423,7 @@ class MyProfilePageState extends State<MyProfilePage> {
               ),
             ],
           ),
+        ),
         ),
       );
     }

@@ -8,20 +8,19 @@
 ///
 ///
 import 'package:flutter/material.dart';
+import 'package:frontend/utils/api.dart';
+import 'package:frontend/utils/nav.dart';
 import 'package:frontend/widgets/alert.dart';
 import 'package:frontend/pages/login_page.dart';
 import 'package:frontend/pages/reset_password_page.dart';
 import 'package:shimmer/shimmer.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
-import 'package:http/http.dart' as http;
-import 'dart:convert';
 
 class ForgotPasswordPage extends StatelessWidget {
   const ForgotPasswordPage({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(home: MyForgotPasswordPage());
+    return const MyForgotPasswordPage();
   }
 }
 
@@ -47,64 +46,44 @@ class _MyForgotPasswordPageState extends State<MyForgotPasswordPage> {
     );
   }
 
-  void onSubmit() async {
+  Future<void> onSubmit() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() {
+      _loading = true;
+      _successMessage = "";
+      _errorMessage = "";
+    });
     try {
-      final email = _emailController.text;
-      if (_formKey.currentState!.validate()) {
-        setState(() {
-          _loading = true;
-          _successMessage = "";
-          _errorMessage = "";
-        });
-        final appBackendUrl = dotenv.env['APP_BACKEND_URL'] ?? '';
-        final response = await http.post(
-          Uri.parse('$appBackendUrl/api/auth/email/forgot'),
-          headers: {'Content-Type': 'application/json'},
-          body: jsonEncode({'email': email}),
-        );
-        if (response.statusCode == 200) {
-          Future.delayed(Duration(seconds: 2), () async {
-            final body = jsonDecode(response.body);
-            final token = body['token'].toString();
-            final message = body['message'].toString();
-            setState(() {
-              _loading = false;
-              _successMessage = message;
-            });
-            gotToResetPassword(token);
-          });
-        } else {
-          Future.delayed(Duration(seconds: 2), () {
-            final body = jsonDecode(response.body);
-            final errorMessage = body['error'].toString();
-            setState(() {
-              _loading = false;
-              _errorMessage = errorMessage;
-            });
-          });
-        }
-      }
-    } catch (e) {
-      Future.delayed(Duration(seconds: 2), () {
-        setState(() {
-          _loading = false;
-          _errorMessage = e.toString();
-        });
+      final body = await Api.post('/api/auth/email/forgot', {
+        'email': _emailController.text.trim(),
+      }, auth: false);
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _successMessage = body['message'].toString();
       });
-      throw Exception(e);
+      gotToResetPassword(body['token'].toString());
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _errorMessage = e is ApiException ? e.message : e.toString();
+      });
     }
   }
 
   @override
-  void initState() {
-    super.initState();
+  void dispose() {
+    _emailController.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xfff8f9fa),
-      body: Container(
+      body: SingleChildScrollView(
+        child: Container(
         margin: EdgeInsets.only(top: 150),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -261,6 +240,7 @@ class _MyForgotPasswordPageState extends State<MyForgotPasswordPage> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

@@ -6,14 +6,15 @@
 /// For full copyright and license information,
 /// please view the LICENSE.md file distributed with this source code.
 ///
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import 'package:frontend/utils/api.dart';
+import 'package:frontend/utils/nav.dart';
+import 'package:frontend/widgets/net_image.dart';
 import 'package:frontend/pages/history_detail_page.dart';
-import 'package:frontend/pages/login_page.dart';
 import 'package:shimmer/shimmer.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
-import 'package:http/http.dart' as http;
-import 'dart:convert';
 
 class MyHistoryPage extends StatefulWidget {
   const MyHistoryPage({super.key});
@@ -24,19 +25,20 @@ class MyHistoryPage extends StatefulWidget {
 
 class MyHistoryPageState extends State<MyHistoryPage> {
   final ScrollController _scrollController = ScrollController();
+  final TextEditingController _searchController = TextEditingController();
+  Timer? _debounce;
   String search = "";
   int limit = 10;
   int page = 1;
   bool loading = true;
   bool hasMore = true;
   bool isSearching = false;
-  TextEditingController _searchController = TextEditingController();
   List<Map<String, dynamic>> items = [];
 
   @override
   void initState() {
     super.initState();
-    loadData();
+    loadData(reset: true);
 
     _scrollController.addListener(() {
       if (_scrollController.position.pixels >=
@@ -50,49 +52,52 @@ class MyHistoryPageState extends State<MyHistoryPage> {
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _scrollController.dispose();
+    _searchController.dispose();
     super.dispose();
   }
 
-  void gotToLogin() {
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (context) => LoginPage()),
-    );
-  }
-
-  void loadData() async {
+  // Loads the first page (reset) or the next page. A search / refresh restarts
+  // from page 1 and replaces the list instead of appending to it.
+  Future<void> loadData({bool reset = false}) async {
+    if (!mounted) return;
+    if (reset) {
+      page = 1;
+      hasMore = true;
+      items = [];
+    }
+    final requestedPage = page;
+    final requestedSearch = search;
+    setState(() {
+      loading = true;
+    });
     try {
-      setState(() {
-        loading = true;
-        page = page > 1 ? page + 1 : 1;
-      });
-      await Future.delayed(const Duration(seconds: 2));
-      final appBackendUrl = dotenv.env['APP_BACKEND_URL'] ?? '';
-      final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('token');
-      final response = await http.get(
-        Uri.parse(
-          '$appBackendUrl/api/history/list?page=${page.toString()}&limit=${limit.toString()}&search=${search.toString()}',
-        ),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
+      final body = await Api.get(
+        '/api/history/list',
+        query: {
+          'page': requestedPage.toString(),
+          'limit': limit.toString(),
+          if (requestedSearch.isNotEmpty) 'search': requestedSearch,
         },
       );
-      Future.delayed(Duration(seconds: 1), () {
-        final body = jsonDecode(response.body);
-        final itemsCast = body.cast<Map<String, dynamic>>();
-        setState(() {
-          loading = false;
-          items = [...items, ...itemsCast];
-          hasMore = itemsCast.length > 0;
-        });
+      if (!mounted) return;
+      // ignore the answer of an outdated search
+      if (requestedSearch != search) return;
+      final itemsCast = toMapList(body);
+      setState(() {
+        loading = false;
+        items = [...items, ...itemsCast];
+        hasMore = itemsCast.length >= limit;
+        page = requestedPage + 1;
       });
     } catch (e) {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.clear();
-      gotToLogin();
+      if (!mounted) return;
+      setState(() {
+        loading = false;
+        hasMore = false;
+      });
+      handleApiError(context, e);
     }
   }
 
@@ -101,6 +106,12 @@ class MyHistoryPageState extends State<MyHistoryPage> {
       context,
       MaterialPageRoute(builder: (context) => HistoryDetailPage(historyId: id)),
     );
+  }
+
+  String _formatDate(dynamic value) {
+    final parsed = DateTime.tryParse(value?.toString() ?? '');
+    if (parsed == null) return value?.toString() ?? '-';
+    return DateFormat('yyyy-MM-dd HH:mm').format(parsed.toLocal());
   }
 
   Widget _buildCardShimmer() {
@@ -177,7 +188,7 @@ class MyHistoryPageState extends State<MyHistoryPage> {
             ),
             TableRowWidget(
               label: 'Order Date',
-              value: item["created_at"].toString(),
+              value: _formatDate(item["created_at"]),
               space: 48,
             ),
             TableRowWidget(
@@ -186,7 +197,7 @@ class MyHistoryPageState extends State<MyHistoryPage> {
               space: 10,
             ),
             TableRowWidget(
-              label: 'Casheir Name',
+              label: 'Cashier Name',
               value: item["cashier_name"].toString(),
               space: 23,
             ),
@@ -203,7 +214,7 @@ class MyHistoryPageState extends State<MyHistoryPage> {
             ),
             TableRowWidget(
               label: 'Total Paid',
-              value: item["total_paid"].toString(),
+              value: money(item["total_paid"]),
               space: 48,
             ),
             Container(
@@ -212,7 +223,7 @@ class MyHistoryPageState extends State<MyHistoryPage> {
               margin: EdgeInsets.only(top: 25),
               child: ElevatedButton.icon(
                 onPressed: () {
-                  gotToDetail(item['_id']);
+                  gotToDetail(item['_id'].toString());
                 },
                 style: ElevatedButton.styleFrom(
                   iconColor: Colors.white,
@@ -234,44 +245,37 @@ class MyHistoryPageState extends State<MyHistoryPage> {
     );
   }
 
-  Widget buildItem(int index) {
-    if (index == items.length) {
-      return hasMore
-          ? const Padding(
-            padding: EdgeInsets.all(16.0),
-            child: Center(child: CircularProgressIndicator()),
-          )
-          : const Padding(
-            padding: EdgeInsets.all(16.0),
-            child: Center(child: Text('No more items')),
-          );
+  Widget _buildBody() {
+    if (loading && items.isEmpty) {
+      return ListView(
+        padding: const EdgeInsets.all(16.0),
+        children: List.generate(8, (_) => _buildCardShimmer()),
+      );
     }
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(16.0),
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(5.0),
-            child: Column(
-              children:
-                  loading
-                      ? [
-                        _buildCardShimmer(),
-                        _buildCardShimmer(),
-                        _buildCardShimmer(),
-                        _buildCardShimmer(),
-                        _buildCardShimmer(),
-                        _buildCardShimmer(),
-                        _buildCardShimmer(),
-                        _buildCardShimmer(),
-                      ]
-                      : items.asMap().entries.map((entry) {
-                        Map<String, dynamic> item = entry.value;
-                        return _buildCard(item);
-                      }).toList(),
-            ),
-          ),
-        ],
+    if (items.isEmpty) {
+      return const Center(child: Text('No orders found'));
+    }
+    return RefreshIndicator(
+      onRefresh: () => loadData(reset: true),
+      child: ListView.builder(
+        controller: _scrollController,
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(16.0),
+        itemCount: items.length + 1,
+        itemBuilder: (context, index) {
+          if (index == items.length) {
+            return Padding(
+              padding: const EdgeInsets.all(16.0),
+              child: Center(
+                child:
+                    hasMore
+                        ? const CircularProgressIndicator()
+                        : const Text('No more items'),
+              ),
+            );
+          }
+          return _buildCard(items[index]);
+        },
       ),
     );
   }
@@ -291,33 +295,34 @@ class MyHistoryPageState extends State<MyHistoryPage> {
                     border: InputBorder.none,
                   ),
                   onChanged: (value) {
-                    setState(() {
-                      search = value;
+                    search = value.trim();
+                    _debounce?.cancel();
+                    _debounce = Timer(const Duration(milliseconds: 400), () {
+                      loadData(reset: true);
                     });
-                    loadData();
                   },
                 )
-                : const Text('Search...'),
+                : const Text('History'),
         actions: [
           IconButton(
             icon: Icon(isSearching ? Icons.close : Icons.search),
             onPressed: () {
+              final wasSearching = isSearching;
               setState(() {
                 if (isSearching) {
                   _searchController.clear();
-                  search = '';
                 }
                 isSearching = !isSearching;
               });
+              if (wasSearching && search != '') {
+                search = '';
+                loadData(reset: true);
+              }
             },
           ),
         ],
       ),
-      body: ListView.builder(
-        controller: _scrollController,
-        itemCount: page,
-        itemBuilder: (context, index) => buildItem(index),
-      ),
+      body: _buildBody(),
     );
   }
 }

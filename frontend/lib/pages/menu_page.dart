@@ -7,13 +7,11 @@
 /// please view the LICENSE.md file distributed with this source code.
 ///
 import 'package:flutter/material.dart';
-import 'package:frontend/pages/login_page.dart';
+import 'package:frontend/utils/api.dart';
+import 'package:frontend/utils/nav.dart';
+import 'package:frontend/widgets/net_image.dart';
 import 'package:frontend/widgets/rating_widget.dart';
 import 'package:shimmer/shimmer.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
-import 'package:http/http.dart' as http;
-import 'dart:convert';
 
 class MyMenuPage extends StatefulWidget {
   const MyMenuPage({super.key});
@@ -30,43 +28,45 @@ class MyMenuPageState extends State<MyMenuPage> {
   List<Map<String, dynamic>> originals = [];
   TextEditingController _searchController = TextEditingController();
 
-  void gotToLogin() {
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (context) => LoginPage()),
-    );
+  Future<void> loadData() async {
+    if (!mounted) return;
+    setState(() {
+      loading = true;
+    });
+    try {
+      // the API paginates (default 10 rows) - ask for the whole menu
+      final body = await Api.get('/api/menu/list', query: {'limit': '1000'});
+      if (!mounted) return;
+      final itemsCast = toMapList(body);
+      setState(() {
+        loading = false;
+        originals = itemsCast;
+        maxRating = itemsCast.isEmpty ? 0 : toInt(itemsCast[0]['rating']);
+      });
+      _applyFilters();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        loading = false;
+      });
+      handleApiError(context, e);
+    }
   }
 
-  void loadData() async {
-    try {
-      setState(() {
-        loading = true;
-      });
-      final appBackendUrl = dotenv.env['APP_BACKEND_URL'] ?? '';
-      final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('token');
-      final response = await http.get(
-        Uri.parse('$appBackendUrl/api/menu/list'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-      );
-      Future.delayed(Duration(seconds: 1), () {
-        final body = jsonDecode(response.body);
-        final itemsCast = body.cast<Map<String, dynamic>>();
-        setState(() {
-          loading = false;
-          items = itemsCast;
-          originals = itemsCast;
-          maxRating = int.parse(itemsCast[0]['rating'].toString());
-        });
-      });
-    } catch (e) {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.clear();
-      gotToLogin();
-    }
+  // category chip + search box are applied together (they used to overwrite each other)
+  void _applyFilters() {
+    final keyword = _searchController.text.trim().toLowerCase();
+    setState(() {
+      items =
+          originals.where((item) {
+            final matchCategory = category == 'all' || item['category'] == category;
+            final matchKeyword =
+                keyword.isEmpty ||
+                item['name'].toString().toLowerCase().contains(keyword) ||
+                item['category'].toString().toLowerCase().contains(keyword);
+            return matchCategory && matchKeyword;
+          }).toList();
+    });
   }
 
   Widget _buildCardShimmer() {
@@ -140,7 +140,7 @@ class MyMenuPageState extends State<MyMenuPage> {
                   border: Border.all(color: const Color(0xfff8f9fa), width: 1),
                 ),
                 clipBehavior: Clip.antiAlias,
-                child: Image.network(menu['image'], fit: BoxFit.cover),
+                child: NetImage(menu['image']),
               ),
             ),
             SizedBox(width: 12),
@@ -167,14 +167,14 @@ class MyMenuPageState extends State<MyMenuPage> {
                     ),
                   ),
                   Text(
-                    "\$" + menu['price']['\$numberDecimal'].toString(),
+                    '\$' + money(menu['price']),
                     textAlign: TextAlign.end,
                     style: TextStyle(
                       color: Colors.green,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
-                  MyRatingWidget(
+                  RatingWidget(
                     maxRating: maxRating,
                     rating: int.parse(menu['rating'].toString()),
                   ),
@@ -188,41 +188,18 @@ class MyMenuPageState extends State<MyMenuPage> {
   }
 
   void handleFilter(String value) {
-    if (value == 'all') {
-      setState(() {
-        category = value;
-        items = originals;
-      });
-    } else {
-      setState(() {
-        items = originals;
-      });
-      List<Map<String, dynamic>> filteredItems =
-          originals.where((item) {
-            return item['category'] == value;
-          }).toList();
-      setState(() {
-        category = value;
-        items = filteredItems;
-      });
-    }
+    category = value;
+    _applyFilters();
   }
 
   void handleSearch(String value) {
-    if (value == '') {
-      setState(() {
-        items = originals;
-      });
-    } else {
-      List<Map<String, dynamic>> filteredItems =
-          originals.where((item) {
-            return item['name'].toLowerCase().contains(value.toLowerCase()) ||
-                item['category'].toLowerCase().contains(value.toLowerCase());
-          }).toList();
-      setState(() {
-        items = filteredItems;
-      });
-    }
+    _applyFilters();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
   @override

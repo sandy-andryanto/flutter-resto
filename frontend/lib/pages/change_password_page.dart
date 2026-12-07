@@ -7,13 +7,10 @@
 /// please view the LICENSE.md file distributed with this source code.
 ///
 import 'package:flutter/material.dart';
-import 'package:frontend/pages/main_app_page.dart';
+import 'package:frontend/utils/api.dart';
+import 'package:frontend/utils/nav.dart';
 import 'package:frontend/widgets/alert.dart';
 import 'package:shimmer/shimmer.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:http/http.dart' as http;
-import 'dart:convert';
 
 class MyChangePasswordPage extends StatefulWidget {
   const MyChangePasswordPage({super.key});
@@ -36,68 +33,39 @@ class MyChangePasswordPageState extends State<MyChangePasswordPage> {
   final _passwordController = TextEditingController();
   final _passwordConfirmController = TextEditingController();
 
-  void onSubmit() async {
+  Future<void> onSubmit() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() {
+      _loading = true;
+      _successMessage = "";
+      _errorMessage = "";
+    });
     try {
-      final passwordCurrent = _passwordCurrentController.text;
-      final password = _passwordController.text;
-      final passwordConfirm = _passwordConfirmController.text;
-      if (_formKey.currentState!.validate()) {
-        setState(() {
-          _loading = true;
-          _successMessage = "";
-          _errorMessage = "";
-        });
-        final appBackendUrl = dotenv.env['APP_BACKEND_URL'] ?? '';
-        final prefs = await SharedPreferences.getInstance();
-        final token = prefs.getString('token');
-        final response = await http.post(
-          Uri.parse('$appBackendUrl/api/profile/password'),
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer $token',
-          },
-          body: jsonEncode({
-            'currentPassword': passwordCurrent,
-            'password': password,
-            'confirmPassword': passwordConfirm,
-          }),
-        );
-        if (response.statusCode == 200) {
-          Future.delayed(Duration(seconds: 2), () async {
-            final body = jsonDecode(response.body);
-            final message = body['message'].toString();
-            setState(() {
-              _loading = false;
-              _successMessage = message;
-            });
-          });
-        } else {
-          Future.delayed(Duration(seconds: 2), () {
-            final body = jsonDecode(response.body);
-            final errorMessage = body['error'].toString();
-            setState(() {
-              _loading = false;
-              _errorMessage = errorMessage;
-            });
-          });
-        }
-      }
-    } catch (e) {
-      Future.delayed(Duration(seconds: 2), () {
-        setState(() {
-          _loading = false;
-          _errorMessage = e.toString();
-        });
+      final body = await Api.post('/api/profile/password', {
+        'currentPassword': _passwordCurrentController.text,
+        'password': _passwordController.text,
+        'confirmPassword': _passwordConfirmController.text,
       });
-      throw Exception(e);
+      if (!mounted) return;
+      _passwordCurrentController.clear();
+      _passwordController.clear();
+      _passwordConfirmController.clear();
+      setState(() {
+        _loading = false;
+        _successMessage = body['message'].toString();
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _errorMessage = e is ApiException ? e.message : e.toString();
+      });
+      if (e is ApiException && e.unauthorized) goToLogin(context);
     }
   }
 
   void goToProfile() {
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (context) => MainAppPage(tabIndex: 3)),
-    );
+    Navigator.of(context).pop();
   }
 
   @override
@@ -117,7 +85,8 @@ class MyChangePasswordPageState extends State<MyChangePasswordPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xfff8f9fa),
-      body: Container(
+      body: SingleChildScrollView(
+        child: Container(
         margin: EdgeInsets.only(top: 50),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -326,6 +295,7 @@ class MyChangePasswordPageState extends State<MyChangePasswordPage> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

@@ -7,12 +7,10 @@
 /// please view the LICENSE.md file distributed with this source code.
 ///
 import 'package:flutter/material.dart';
+import 'package:frontend/utils/api.dart';
+import 'package:frontend/utils/nav.dart';
 import 'package:frontend/widgets/alert.dart';
-import 'package:frontend/pages/login_page.dart';
 import 'package:shimmer/shimmer.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
-import 'package:http/http.dart' as http;
-import 'dart:convert';
 
 class ResetPasswordPage extends StatelessWidget {
   final String token;
@@ -21,7 +19,7 @@ class ResetPasswordPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(home: MyResetPasswordPage(token: token));
+    return MyResetPasswordPage(token: token);
   }
 }
 
@@ -47,69 +45,43 @@ class _MyResetPasswordPageState extends State<MyResetPasswordPage> {
   final _passwordController = TextEditingController();
   final _passwordConfirmController = TextEditingController();
 
-  void gotToLogin() {
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (context) => LoginPage()),
-    );
-  }
-
-  void onSubmit() async {
+  Future<void> onSubmit() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() {
+      _loading = true;
+      _successMessage = "";
+      _errorMessage = "";
+    });
     try {
-      final email = _emailController.text;
-      final password = _passwordController.text;
-      final passwordConfirm = _passwordConfirmController.text;
-      if (_formKey.currentState!.validate()) {
-        setState(() {
-          _loading = true;
-          _successMessage = "";
-          _errorMessage = "";
-        });
-        final token = widget.token;
-        final appBackendUrl = dotenv.env['APP_BACKEND_URL'] ?? '';
-        final response = await http.post(
-          Uri.parse('$appBackendUrl/api/auth/email/reset/$token'),
-          headers: {'Content-Type': 'application/json'},
-          body: jsonEncode({
-            'email': email,
-            'password': password,
-            'confirmPassword': passwordConfirm,
-          }),
-        );
-        if (response.statusCode == 200) {
-          Future.delayed(Duration(seconds: 2), () async {
-            final body = jsonDecode(response.body);
-            final message = body['message'].toString();
-            setState(() {
-              _loading = false;
-              _successMessage = message;
-            });
-            gotToLogin();
-          });
-        } else {
-          Future.delayed(Duration(seconds: 2), () {
-            final body = jsonDecode(response.body);
-            final errorMessage = body['error'].toString();
-            setState(() {
-              _loading = false;
-              _errorMessage = errorMessage;
-            });
-          });
-        }
-      }
-    } catch (e) {
-      Future.delayed(Duration(seconds: 2), () {
-        setState(() {
-          _loading = false;
-          _errorMessage = e.toString();
-        });
+      final body = await Api.post(
+        '/api/auth/email/reset/${Uri.encodeComponent(widget.token)}',
+        {
+          'email': _emailController.text.trim(),
+          'password': _passwordController.text,
+          'confirmPassword': _passwordConfirmController.text,
+        },
+        auth: false,
+      );
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _successMessage = body['message'].toString();
       });
-      throw Exception(e);
+      await Future.delayed(const Duration(seconds: 1));
+      if (!mounted) return;
+      goToLogin(context);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _errorMessage = e is ApiException ? e.message : e.toString();
+      });
     }
   }
 
   @override
   void dispose() {
+    _emailController.dispose();
     _passwordController.dispose();
     _passwordConfirmController.dispose();
     super.dispose();
@@ -124,7 +96,8 @@ class _MyResetPasswordPageState extends State<MyResetPasswordPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xfff8f9fa),
-      body: Container(
+      body: SingleChildScrollView(
+        child: Container(
         margin: EdgeInsets.only(top: 150),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -313,6 +286,7 @@ class _MyResetPasswordPageState extends State<MyResetPasswordPage> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

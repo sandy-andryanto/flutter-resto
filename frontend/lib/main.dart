@@ -11,12 +11,13 @@ import 'package:frontend/pages/login_page.dart';
 import 'package:frontend/pages/main_app_page.dart';
 import 'package:lottie/lottie.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:frontend/utils/api.dart';
 import 'package:http/http.dart' as http;
 
 Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
   await dotenv.load(fileName: "assets/.env");
-  runApp(MyApp());
+  runApp(const MyApp());
 }
 
 class MyApp extends StatelessWidget {
@@ -24,7 +25,11 @@ class MyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(home: MyHomePage());
+    return MaterialApp(
+      title: dotenv.env['APP_TITLE'] ?? 'Resto',
+      debugShowCheckedModeBanner: false,
+      home: const MyHomePage(),
+    );
   }
 }
 
@@ -70,7 +75,9 @@ class SplashScreen extends StatelessWidget {
 }
 
 class DisconnectScreen extends StatelessWidget {
-  const DisconnectScreen({super.key});
+  final VoidCallback? onRetry;
+
+  const DisconnectScreen({super.key, this.onRetry});
 
   @override
   Widget build(BuildContext context) {
@@ -90,11 +97,21 @@ class DisconnectScreen extends StatelessWidget {
               children: [
                 Center(
                   child: Text(
-                    'Sorry, An Http error has occurred. Please close the application client and try again.',
+                    'Sorry, the server cannot be reached. Check your connection and the APP_BACKEND_URL setting, then try again.',
                     textAlign: TextAlign.justify,
                     style: TextStyle(fontSize: 16, color: Colors.white),
                   ),
                 ),
+                if (onRetry != null)
+                  Center(
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 16),
+                      child: ElevatedButton(
+                        onPressed: onRetry,
+                        child: const Text('Try again'),
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -116,26 +133,24 @@ class _MyHomePageState extends State<MyHomePage> {
   bool loading = true;
   bool disconnect = false;
 
-  void fetchData() async {
+  Future<void> fetchData() async {
     try {
-      final appBackendUrl = dotenv.env['APP_BACKEND_URL'] ?? '';
-      final response = await http.get(Uri.parse('$appBackendUrl/api/ping'));
-      Future.delayed(Duration(seconds: 1), () async {
-        if (response.statusCode == 200) {
-          final prefs = await SharedPreferences.getInstance();
-          setState(() {
-            loading = false;
-            disconnect = false;
-            logged = prefs.getString('token') != null;
-          });
-        } else {
-          setState(() {
-            disconnect = true;
-            loading = false;
-          });
-        }
+      final response = await http
+          .get(Uri.parse('${Api.baseUrl}/api/ping'))
+          .timeout(const Duration(seconds: 10));
+      if (response.statusCode != 200) {
+        throw Exception('ping failed');
+      }
+      await Future.delayed(const Duration(seconds: 1));
+      final token = await Api.token();
+      if (!mounted) return;
+      setState(() {
+        loading = false;
+        disconnect = false;
+        logged = token != null;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         disconnect = true;
         loading = false;
@@ -155,7 +170,15 @@ class _MyHomePageState extends State<MyHomePage> {
       return SplashScreen();
     } else {
       if (disconnect) {
-        return DisconnectScreen();
+        return DisconnectScreen(
+          onRetry: () {
+            setState(() {
+              loading = true;
+              disconnect = false;
+            });
+            fetchData();
+          },
+        );
       } else {
         return logged ? MainAppPage(tabIndex: 0) : LoginPage();
       }

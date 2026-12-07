@@ -7,15 +7,13 @@
 /// please view the LICENSE.md file distributed with this source code.
 ///
 import 'package:flutter/material.dart';
+import 'package:frontend/utils/api.dart';
+import 'package:frontend/utils/nav.dart';
+import 'package:frontend/widgets/net_image.dart';
 import 'package:frontend/pages/checkout_page.dart';
-import 'package:frontend/pages/login_page.dart';
 import 'package:frontend/widgets/rating_widget.dart';
 import 'package:shimmer/shimmer.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:frontend/widgets/alert.dart';
-import 'package:http/http.dart' as http;
-import 'dart:convert';
 
 class MyHomePage extends StatefulWidget {
   const MyHomePage({super.key});
@@ -35,49 +33,34 @@ class MyHomePageState extends State<MyHomePage> {
   bool loading = true;
   bool checkout = false;
 
-  void loadData() async {
+  Future<void> loadData() async {
+    if (!mounted) return;
+    setState(() {
+      loading = true;
+    });
     try {
+      final body = await Api.get('/api/home/summary');
+      if (!mounted) return;
+      final productsCast = toMapList(body['products']);
+      final tableCast = toMapList(body['tables']);
       setState(() {
-        loading = true;
-      });
-      final appBackendUrl = dotenv.env['APP_BACKEND_URL'] ?? '';
-      final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('token');
-      final response = await http.get(
-        Uri.parse('$appBackendUrl/api/home/summary'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-      );
-      Future.delayed(Duration(seconds: 1), () {
-        final body = jsonDecode(response.body);
-        final totalSales = double.parse(body['total_sales'].toString());
-        final productsCast = body['products'].cast<Map<String, dynamic>>();
-        final tableCast = body['tables'].cast<Map<String, dynamic>>();
-        setState(() {
-          loading = false;
-          totalDineIn = int.parse(body['total_dine_in'].toString());
-          totalOrder = int.parse(body['total_orders'].toString());
-          totalTakeAway = int.parse(body['total_take_away'].toString());
-          totalSale = double.parse(totalSales.toStringAsFixed(2));
-          products = productsCast;
-          tables = tableCast;
-          maxRating = int.parse(productsCast[0]['rating'].toString());
-        });
+        loading = false;
+        totalDineIn = toInt(body['total_dine_in']);
+        totalOrder = toInt(body['total_orders']);
+        totalTakeAway = toInt(body['total_take_away']);
+        totalSale = toDouble(body['total_sales']);
+        products = productsCast;
+        tables = tableCast;
+        // products are sorted by rating DESC, so the first one is the max
+        maxRating = productsCast.isEmpty ? 0 : toInt(productsCast[0]['rating']);
       });
     } catch (e) {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.clear();
-      gotToLogin();
+      if (!mounted) return;
+      setState(() {
+        loading = false;
+      });
+      handleApiError(context, e);
     }
-  }
-
-  void gotToLogin() {
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (context) => LoginPage()),
-    );
   }
 
   void goToCheckOut(String tableNumber) {
@@ -98,6 +81,7 @@ class MyHomePageState extends State<MyHomePage> {
   Widget _buildRow(int offset) {
     int limit = 3;
     int end = (offset + limit > tables.length) ? tables.length : offset + limit;
+    final padding = limit - (end - offset);
     List<Widget> itemWidgets =
         tables.sublist(offset, end).map((item) {
           return Expanded(
@@ -119,7 +103,7 @@ class MyHomePageState extends State<MyHomePage> {
                       fontWeight: FontWeight.bold,
                     ),
                   ),
-                  Image.network(
+                  NetImage(
                     'https://5an9y4lf0n50.github.io/demo-images/demo-resto/table.png',
                     width: 70,
                     height: 70,
@@ -170,7 +154,14 @@ class MyHomePageState extends State<MyHomePage> {
           );
         }).toList();
 
-    return Row(children: itemWidgets);
+    // keep a short last row aligned with the full ones
+    for (var i = 0; i < padding; i++) {
+      itemWidgets.add(
+        const Expanded(flex: 1, child: SizedBox(width: 0)),
+      );
+    }
+
+    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: itemWidgets);
   }
 
   Widget _buildRowShimmer() {
@@ -244,7 +235,7 @@ class MyHomePageState extends State<MyHomePage> {
                   border: Border.all(color: const Color(0xfff8f9fa), width: 1),
                 ),
                 clipBehavior: Clip.antiAlias,
-                child: Image.network(menu['image'], fit: BoxFit.cover),
+                child: NetImage(menu['image']),
               ),
             ),
             SizedBox(width: 12),
@@ -262,14 +253,14 @@ class MyHomePageState extends State<MyHomePage> {
                     ),
                   ),
                   Text(
-                    "\$" + menu['price']['\$numberDecimal'].toString(),
+                    '\$' + money(menu['price']),
                     textAlign: TextAlign.end,
                     style: TextStyle(
                       color: Colors.green,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
-                  MyRatingWidget(
+                  RatingWidget(
                     maxRating: maxRating,
                     rating: int.parse(menu['rating'].toString()),
                   ),
@@ -547,11 +538,10 @@ class MyHomePageState extends State<MyHomePage> {
                             _buildRowShimmer(),
                           ]
                           : [
-                            _buildRow(0),
-                            SizedBox(height: 5),
-                            _buildRow(3),
-                            SizedBox(height: 5),
-                            _buildRow(6),
+                            for (var i = 0; i < tables.length; i += 3) ...[
+                              _buildRow(i),
+                              SizedBox(height: 5),
+                            ],
                           ],
                 ),
               ),

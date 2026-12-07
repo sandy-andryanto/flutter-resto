@@ -20,7 +20,7 @@ class MainAppPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(home: MyMainAppPage(tabIndex: tabIndex));
+    return MyMainAppPage(tabIndex: tabIndex);
   }
 }
 
@@ -45,18 +45,23 @@ class _MyMainAppPageState extends State<MyMainAppPage> {
   late final List<Widget> _pages;
 
   void _onTabTapped(int index) {
+    // tapping the tab you are already on refreshes it; switching rebuilds the
+    // page, whose initState loads its own data
+    if (index == _currentIndex) {
+      if (index == 0) {
+        homeKey.currentState?.loadData();
+      } else if (index == 1) {
+        historyKey.currentState?.loadData(reset: true);
+      } else if (index == 2) {
+        menuKey.currentState?.loadData();
+      } else if (index == 3) {
+        profileKey.currentState?.loadData();
+      }
+      return;
+    }
     setState(() {
       _currentIndex = index;
     });
-    if (index == 0) {
-      homeKey.currentState?.loadData();
-    } else if (index == 1) {
-      historyKey.currentState?.loadData();
-    } else if (index == 2) {
-      menuKey.currentState?.loadData();
-    } else if (index == 3) {
-      profileKey.currentState?.loadData();
-    }
   }
 
   void _onFabPressed() {
@@ -69,18 +74,13 @@ class _MyMainAppPageState extends State<MyMainAppPage> {
   @override
   void initState() {
     super.initState();
-    setState(() {
-      _currentIndex = widget.tabIndex;
-    });
+    _currentIndex = widget.tabIndex;
     _pages = [
       MyHomePage(key: homeKey),
       MyHistoryPage(key: historyKey),
       MyMenuPage(key: menuKey),
       MyProfilePage(key: profileKey),
     ];
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      homeKey.currentState?.loadData();
-    });
   }
 
   @override

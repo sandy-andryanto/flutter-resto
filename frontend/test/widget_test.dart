@@ -1,30 +1,33 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import 'package:frontend/main.dart';
+import 'package:frontend/utils/api.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  group('API value helpers', () {
+    test('toDouble reads numbers, strings and legacy Mongo decimals', () {
+      expect(toDouble(12.5), 12.5);
+      expect(toDouble('12.50'), 12.5);
+      expect(toDouble({r'$numberDecimal': '3.25'}), 3.25);
+      expect(toDouble(null), 0);
+      expect(toDouble('abc'), 0);
+    });
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    test('toInt is tolerant', () {
+      expect(toInt(7), 7);
+      expect(toInt('7'), 7);
+      expect(toInt(null), 0);
+    });
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
-
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    test('errorMessageFrom flattens validate.js style errors', () {
+      expect(errorMessageFrom({'error': 'Wrong password!!'}), 'Wrong password!!');
+      expect(
+        errorMessageFrom({
+          'error': {
+            'email': ['is not valid'],
+          },
+        }),
+        'email is not valid',
+      );
+      expect(errorMessageFrom(null), isNotEmpty);
+    });
   });
 }
